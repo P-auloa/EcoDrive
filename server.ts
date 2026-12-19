@@ -13,6 +13,28 @@ dotenv.config({ path: '.env.local' });
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
+const DEBUG_ENDPOINT = 'http://127.0.0.1:7263/ingest/a1322472-e6cb-4f83-8e38-65b857a79635';
+
+async function debugLog(runId: string, hypothesisId: string, location: string, message: string, data: Record<string, unknown>) {
+  // #region agent log
+  fetch(DEBUG_ENDPOINT, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Debug-Session-Id': '56a098',
+    },
+    body: JSON.stringify({
+      sessionId: '56a098',
+      runId,
+      hypothesisId,
+      location,
+      message,
+      data,
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  // #endregion
+}
 
 // --- CONFIGURAÇÃO DA BASE DE DADOS UNIFICADA ---
 const DB_DIR = path.join(process.cwd(), 'data');
@@ -24,7 +46,7 @@ const DB_PATH = path.join(DB_DIR, 'fuel_monitor.db');
 const db = new Database(DB_PATH);
 
 // Inicialização do Gemini
-const genAI = new GoogleGenAI(process.env.GEMINI_API_KEY || '');
+const genAI = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
 
 // Setup da Tabela Flex (Sincronizada com o database.py)
 db.exec(`
@@ -82,75 +104,33 @@ app.post('/api/abastecimento', (req, res) => {
     res.status(500).json({ error: 'Falha ao registrar dados no banco de dados local.' });
   }
 });
-
 /**
- * Rota de estatísticas: Invoca o processador Python
+ * Rota para EXCLUIR um abastecimento
+ * Recebe o ID do registro a ser removido
  */
-app.get('/api/stats', async (req, res) => {
+app.delete('/api/abastecimento/:id', (req, res) => {
+  const { id } = req.params;
+
   try {
-    const records = db.prepare('SELECT * FROM fuel_records ORDER BY date ASC, odometer ASC').all();
-    
-    if (records.length < 2) {
-      return res.json({ available: false, message: 'Insira pelo menos 2 registros para análise.' });
+    const stmt = db.prepare('DELETE FROM fuel_records WHERE id = ?');
+    const info = stmt.run(id);
+
+    if (info.changes > 0) {
+      res.json({ success: true, message: 'Registro excluído com sucesso.' });
+    } else {
+      res.status(404).json({ success: false, message: 'Registro não encontrado.' });
     }
-
-    const pythonCmd = process.platform === 'win32' ? 'python' : 'python3';
-    const pyProcess = spawn(pythonCmd, ['processor_engine.py']);
-    
-    let resultData = '';
-    let errorData = '';
-
-    // Envio dos dados via pipe para o Pandas
-    pyProcess.stdin.write(JSON.stringify(records));
-    pyProcess.stdin.end();
-
-    pyProcess.stdout.on('data', (data) => resultData += data.toString());
-    pyProcess.stderr.on('data', (data) => errorData += data.toString());
-
-    pyProcess.on('close', (code) => {
-      if (code !== 0) {
-        console.error('Erro no motor analítico:', errorData);
-        return res.status(500).json({ error: 'Erro no processamento estatístico.' });
-      }
-      res.json({ available: true, ...JSON.parse(resultData), records });
-    });
   } catch (error) {
-    res.status(500).json({ error: 'Erro interno no servidor.' });
+    console.error('Erro ao excluir abastecimento:', error);
+    res.status(500).json({ error: 'Falha ao excluir dados.' });
   }
 });
-
-/**
- * Rota de Insights: IA generativa baseada no Mix de combustível
- */
-app.get('/api/insights', async (req, res) => {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return res.json({ insight: "Chave Gemini não configurada." });
-
-  try {
-    const stats = req.query.data ? JSON.parse(req.query.data as string) : null;
-    if (!stats) return res.status(400).send('Dados insuficientes.');
-
-    const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
-    const prompt = `Analise como um consultor de frotas: 
-    Eficiência: ${stats.latest.efficiency.toFixed(2)} km/L. 
-    Mix de Gasolina: ${stats.latest.gas_ratio.toFixed(1)}%.
-    Custo por KM: R$ ${stats.latest.ckm.toFixed(2)}.
-    Gere um conselho curto comparando o rendimento com a mistura atual.`;
-
-    const result = await model.generateContent(prompt);
-    res.json({ insight: result.response.text() });
-  } catch (error) {
-    res.status(500).json({ insight: "Monitore a proporção de Etanol para otimizar seu custo por KM." });
-  }
-});
-
 /**
  * NOVA ROTA UNIFICADA: combina stats + insights num único call
  */
 app.get('/api/dashboard', async (req, res) => {
   try {
-    const db = new FuelDatabase();
-    const records = db.fetch_all();
+    const records = db.prepare('SELECT * FROM fuel_records ORDER BY date ASC, odometer ASC').all();
 
     if (!records || records.length === 0) {
       return res.json({
@@ -196,47 +176,116 @@ app.get('/api/dashboard', async (req, res) => {
       });
     });
 
-    // ===== PARTE 2: Invocar Google Gemini (insights) =====
-    let insights = null;
-    try {
-      const summaryText = `
-        Consumo médio: ${processedStats.avg_efficiency?.toFixed(2)} km/L
-        Custo médio por km: R$ ${processedStats.avg_ckm?.toFixed(3)}
-        Anomalias detectadas: ${processedStats.anomalies?.length || 0}
-        Total gasto: R$ ${records.reduce((sum: number, r: any) => sum + r.total_cost, 0).toFixed(2)}
-      `;
+    // ===== PARTE 2: Insights (local por padrão; Gemini opcional) =====
+    const latest = processedStats?.latest ?? {};
+    const geminiEnabled = process.env.GEMINI_ENABLED === 'true';
+    const apiKey = process.env.GEMINI_API_KEY;
+    let insights: string | null = buildLocalInsight(latest);
+    let insightsSource: 'local' | 'gemini' = 'local';
 
-      const result = await model.generateContent(summaryText);
-      insights = result.response.text();
-    } catch (geminiErr) {
-      console.warn('[Gemini] Insights não disponíveis:', geminiErr);
-      insights = 'Gemini API não respondeu. Verifique sua chave de API.';
+    if (!geminiEnabled) {
+      // #region agent log
+      void debugLog('initial', 'H5', 'server.ts:/api/dashboard(insights)', 'Local-only mode (no API cost)', {
+        geminiEnabled: false,
+      });
+      // #endregion
+    } else if (!apiKey) {
+      // #region agent log
+      void debugLog('initial', 'H3', 'server.ts:/api/dashboard(gemini)', 'API key missing', { hasApiKey: false });
+      // #endregion
+      insights = `Modo local (sem custo): ${insights}`;
+    } else {
+      try {
+        const eff = Number(latest.efficiency) || 0;
+        const gasRatio = Number(latest.gas_ratio) || 0;
+        const ckm = Number(latest.ckm) || 0;
+
+        const prompt = `Analise como engenheiro mecânico especialista em motores Flex:
+Eficiência: ${eff.toFixed(2)} km/L.
+Proporção de gasolina: ${gasRatio.toFixed(1)}%.
+Custo por km: R$ ${ckm.toFixed(2)}.
+Gere um conselho técnico curto (máximo duas frases) para otimizar consumo.
+Marca/Modelo do veículo Toyota Etios 1.5 aut 2018`;
+
+        // Modelos com cota gratuita no AI Studio (menor custo/latência que os "pro")
+        const models = ['gemini-2.0-flash-lite', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+        let lastError: unknown = null;
+
+        for (const model of models) {
+          try {
+            // #region agent log
+            void debugLog('initial', 'H4', 'server.ts:/api/dashboard(gemini)', 'Calling generateContent', { model });
+            // #endregion
+            const result = await genAI.models.generateContent({ model, contents: prompt });
+            insights = result.text ?? null;
+            if (insights) {
+              insightsSource = 'gemini';
+              // #region agent log
+              void debugLog('initial', 'H4', 'server.ts:/api/dashboard(gemini)', 'generateContent success', {
+                model,
+                textLength: insights.length,
+              });
+              // #endregion
+              break;
+            }
+          } catch (err) {
+            lastError = err;
+            // #region agent log
+            void debugLog('initial', 'H4', 'server.ts:/api/dashboard(gemini)', 'generateContent failed', {
+              model,
+              errorMessage: err instanceof Error ? err.message : String(err),
+            });
+            // #endregion
+          }
+        }
+
+        if (!insights) {
+          throw lastError ?? new Error('Resposta vazia do Gemini');
+        }
+      } catch (geminiErr) {
+        const msg = geminiErr instanceof Error ? geminiErr.message : String(geminiErr);
+        console.warn('[Gemini] Insights não disponíveis:', msg);
+        // #region agent log
+        void debugLog('initial', 'H4', 'server.ts:/api/dashboard(gemini)', 'All models failed', { errorMessage: msg });
+        // #endregion
+        const hint = geminiErrorHint(msg);
+        const localInsight = buildLocalInsight(latest);
+        insights = hint
+          ? `${hint}\n\nModo local (sem custo): ${localInsight}`
+          : `Modo local (sem custo): ${localInsight}`;
+      }
     }
 
     // ===== RESPOSTA UNIFICADA =====
     res.json({
       available: true,
       stats: processedStats,
-      insights: insights,
-      records: records,
-      timestamp: new Date().toISOString()
+      insights,
+      insightsSource,
+      records,
+      timestamp: new Date().toISOString(),
     });
-
   } catch (error) {
     console.error('[/api/dashboard] Erro:', error);
     res.status(500).json({
       available: false,
-      error: (error as Error).message
+      error: (error as Error).message,
     });
   }
 });
 
 // MANTER AS ROTAS ANTIGAS PARA COMPATIBILIDADE (deprecated)
 app.get('/api/stats', async (req, res) => {
+  // #region agent log
+  void debugLog('initial', 'H2', 'server.ts:/api/stats(redirect)', 'Deprecated stats redirect route hit', { redirect: true });
+  // #endregion
   res.redirect(307, '/api/dashboard');
 });
 
 app.get('/api/insights', async (req, res) => {
+  // #region agent log
+  void debugLog('initial', 'H2', 'server.ts:/api/insights(redirect)', 'Deprecated insights redirect route hit', { redirect: true });
+  // #endregion
   res.redirect(307, '/api/dashboard');
 });
 
@@ -263,4 +312,28 @@ function safeJsonParse(data: string, fallback: any = null): any {
     console.error(`[JSON Parse] Falha: ${data.substring(0, 100)}`);
     return fallback;
   }
+}
+
+function buildLocalInsight(latest: Record<string, unknown>): string {
+  const eff = Number(latest?.efficiency) || 0;
+  const gasRatio = Number(latest?.gas_ratio) || 0;
+  const ckm = Number(latest?.ckm) || 0;
+
+  if (gasRatio > 70) {
+    return `Mix com ${gasRatio.toFixed(0)}% gasolina. Vale testar mais etanol quando o custo por km compensar. Hoje: ${eff.toFixed(1)} km/L e R$ ${ckm.toFixed(2)}/km.`;
+  }
+  if (gasRatio > 0 && gasRatio < 30) {
+    return `Mix com ${gasRatio.toFixed(0)}% gasolina. Um pouco mais de gasolina pode melhorar rendimento em alguns motores flex. Custo atual: R$ ${ckm.toFixed(2)}/km.`;
+  }
+  return `Eficiência ${eff.toFixed(1)} km/L e custo R$ ${ckm.toFixed(2)}/km. Compare abastecimentos para equilibrar gasolina e etanol.`;
+}
+
+function geminiErrorHint(message: string): string | null {
+  if (message.includes('429') || message.includes('RESOURCE_EXHAUSTED') || message.includes('spending cap')) {
+    return 'Limite mensal do Google AI Studio atingido. Ajuste em https://ai.studio/spend ou aguarde a renovação do ciclo.';
+  }
+  if (message.includes('401') || message.includes('403') || message.includes('API_KEY_INVALID')) {
+    return 'Chave Gemini inválida ou sem permissão. Gere uma nova chave no Google AI Studio.';
+  }
+  return null;
 }

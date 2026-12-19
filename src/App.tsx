@@ -1,9 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type FormEvent } from 'react';
 import { 
-  LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area
-} from 'recharts';
-import { 
-  Fuel, AlertTriangle, History, PlusCircle, Gauge, DollarSign, Cpu, Zap, TrendingUp, Calendar, Beaker
+  Fuel, AlertTriangle, History, PlusCircle, DollarSign, Cpu, Zap, Beaker
 } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -14,9 +11,24 @@ function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+function num(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function fmtDate(dateValue: string) {
+  try {
+    const normalized = dateValue.includes(' ') ? dateValue.replace(' ', 'T') : dateValue;
+    return format(parseISO(normalized), 'dd MMM yyyy', { locale: ptBR });
+  } catch {
+    return dateValue;
+  }
+}
+
 export default function App() {
-  const [dbData, setDbData] = useState<any>(null);
-  const [insight, setInsight] = useState<string>("");
+  const [stats, setStats] = useState<any>(null);
+  const [insights, setInsights] = useState<string | null>(null);
+  const [insightsSource, setInsightsSource] = useState<'local' | 'gemini'>('local');
+  const [records, setRecords] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   
@@ -61,7 +73,8 @@ export default function App() {
 
       // Extrai stats, insights e records de UMA ÚNICA resposta
       setStats(data.stats);
-      setInsights(data.insights || 'Insights indisponíveis');
+      setInsights(typeof data.insights === 'string' ? data.insights : 'Insights indisponíveis');
+      setInsightsSource(data.insightsSource === 'gemini' ? 'gemini' : 'local');
       setRecords(data.records || []);
 
     } catch (error) {
@@ -74,12 +87,15 @@ export default function App() {
 
   // Efeito: chama fetchData ao montar e a cada 30s
   useEffect(() => {
+    localStorage.setItem('theme', 'dark');
+    document.documentElement.classList.add('dark');
+    document.documentElement.style.colorScheme = 'dark';
     fetchData();
-    const interval = setInterval(fetchData, 30000); // Atualiza a cada 30s
+    const interval = setInterval(fetchData, 300000); // Atualiza a cada 5 minutos
     return () => clearInterval(interval);
   }, []);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     try {
@@ -114,50 +130,69 @@ export default function App() {
       setSubmitting(false);
     }
   };
+  const handleDelete = async (id: number) => {
+    // Confirmação de segurança antes de excluir
+    if (!window.confirm('Tem certeza que deseja excluir este registro? Esta ação não pode ser desfeita.')) {
+      return;
+    }
 
+    try {
+      const res = await fetch(getApiUrl(`/api/abastecimento/${id}`), {
+        method: 'DELETE'
+      });
+
+      const result = await res.json();
+
+      if (result.success) {
+        // Recarrega os dados para atualizar a tabela
+        fetchData();
+      } else {
+        alert('Erro ao excluir: ' + result.message);
+      }
+    } catch (error) {
+      console.error('Erro ao excluir registro:', error);
+      alert('Falha na conexão com o servidor.');
+    }
+  };
   if (loading) return (
-    <div className="min-h-screen bg-slate-950 flex items-center justify-center text-emerald-400 font-mono">
+    <div className="min-h-screen bg-slate-950 flex items-center justify-center text-emerald-400">
       <div className="flex flex-col items-center gap-4">
         <Cpu className="animate-spin" />
-        <span>A INICIAR MOTOR ANALÍTICO FLEX...</span>
+        <span>Carregando painel...</span>
       </div>
     </div>
   );
 
-  const stats = dbData; 
-  const records = dbData?.records || [];
-
   return (
     <div className="min-h-screen bg-slate-950 text-slate-200 p-4 md:p-8 flex flex-col font-sans selection:bg-emerald-500/30">
-      <div className="max-w-7xl mx-auto w-full flex-grow flex flex-col space-y-6">
+      <div className="max-w-7xl mx-auto w-full grow flex flex-col space-y-6">
         
-        {/* Cabeçalho Técnico */}
+        {/* Cabecalho */}
         <header className="flex flex-col md:flex-row justify-between items-start md:items-center border-b border-slate-800 pb-6 gap-4">
           <div>
             <div className="flex items-center gap-2">
-              <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></div>
-              <h1 className="text-2xl font-black tracking-tighter text-white italic uppercase">
-                ECODRIVE <span className="text-emerald-500">FLEX-INTELLIGENCE</span>
+              <div className="w-2 h-2 rounded-full bg-emerald-500"></div>
+              <h1 className="text-2xl font-bold tracking-tight text-white uppercase">
+                ECODRIVE <span className="text-emerald-500">FLEX</span>
               </h1>
             </div>
-            <p className="text-[10px] text-slate-500 mt-1 uppercase tracking-[0.3em] font-mono">Sistema Híbrido Santarém • v4.0 PRO</p>
           </div>
-          <div className="flex gap-4">
-             <div className="px-4 py-2 bg-slate-900/50 border border-slate-800 rounded-lg backdrop-blur-sm">
-                <p className="text-[9px] text-slate-500 leading-none mb-1 font-bold">DISTÂNCIA TOTAL</p>
-                <p className="text-sm font-mono text-emerald-400">{stats?.totals?.distance?.toLocaleString() || 0} KM</p>
+          <div className="flex gap-3">
+             <div className="px-4 py-2 bg-slate-900 border border-slate-800 rounded-lg">
+                <p className="text-[10px] text-slate-400 leading-none mb-1">DISTÂNCIA TOTAL</p>
+                <p className="text-sm font-mono text-emerald-400">{num(stats?.insight_metrics?.total_distance).toLocaleString()} KM</p>
              </div>
-             <div className="px-4 py-2 bg-slate-900/50 border border-slate-800 rounded-lg backdrop-blur-sm">
-                <p className="text-[9px] text-slate-500 leading-none mb-1 font-bold">INVESTIMENTO TOTAL</p>
-                <p className="text-sm font-mono text-blue-400">R$ {stats?.totals?.spent?.toFixed(2) || '0.00'}</p>
+             <div className="px-4 py-2 bg-slate-900 border border-slate-800 rounded-lg">
+                <p className="text-[10px] text-slate-400 leading-none mb-1">INVESTIMENTO TOTAL</p>
+                <p className="text-sm font-mono text-emerald-400">R$ {num(stats?.insight_metrics?.total_spent).toFixed(2)}</p>
              </div>
           </div>
         </header>
 
         {/* Alerta de Anomalia Estatística */}
         {stats?.latest?.is_anomaly && (
-          <div className="bg-rose-500/10 border border-rose-500/30 p-4 rounded-xl flex items-center gap-4 animate-pulse shadow-[0_0_30px_rgba(244,63,94,0.1)]">
-             <div className="p-2 bg-rose-600 rounded-lg shadow-lg">
+          <div className="bg-rose-500/10 border border-rose-500/30 p-4 rounded-xl flex items-center gap-4">
+             <div className="p-2 bg-rose-600 rounded-lg">
                 <AlertTriangle className="text-white" size={20} />
              </div>
              <div>
@@ -168,69 +203,68 @@ export default function App() {
         )}
 
         {/* Grid Principal */}
-        <div className="grid grid-cols-12 gap-6 flex-grow">
+        <div className="grid grid-cols-12 gap-6 grow">
           
           {/* Card de Eficiência e Mix */}
-          <div className="col-span-12 lg:col-span-4 bg-slate-900 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between overflow-hidden relative group shadow-xl">
-            <div className="absolute -top-6 -right-6 opacity-5 group-hover:opacity-10 transition-all group-hover:scale-110 duration-700">
-              <Gauge size={200} />
-            </div>
+          <div className="col-span-12 lg:col-span-4 bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between">
             
             <div className="z-10">
-              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest flex items-center gap-2">
+              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest flex items-center gap-2">
                 <Zap size={12} className="text-emerald-500" /> Desempenho Atual
               </span>
-              <div className="py-8">
-                <div className="text-8xl font-black tracking-tighter text-white italic transition-all duration-500 flex items-baseline">
-                  {stats?.latest?.efficiency?.toFixed(1) || '0.0'}
-                  <span className="text-xl text-emerald-500 font-bold ml-2 not-italic">KM/L</span>
+              <div className="py-4">
+                <div className="text-6xl font-extrabold tracking-tight text-white flex items-baseline">
+                  {num(stats?.latest?.efficiency).toFixed(1)}
+                  <span className="text-lg text-emerald-500 font-semibold ml-2">KM/L</span>
                 </div>
                 
-                <div className="mt-6 space-y-3">
-                   <div className="flex items-center justify-between p-3 bg-slate-950/50 rounded-lg border border-slate-800/50">
-                      <div className="flex items-center gap-2 text-blue-400 font-mono text-[11px]">
-                        <Beaker size={14} /> <span>MIX GASOLINA:</span>
+                <div className="mt-4 space-y-2.5">
+                   <div className="flex items-center justify-between px-3 py-2.5 bg-slate-950/50 rounded-lg border border-slate-800/50">
+                      <div className="flex items-center gap-2 text-slate-300 text-[11px]">
+                        <Beaker size={14} className="text-emerald-500" /> <span>PROPORÇÃO GASOLINA</span>
                       </div>
-                      <span className="text-sm font-bold text-slate-200">{stats?.latest?.gas_ratio?.toFixed(0)}%</span>
+                      <span className="text-sm font-bold text-slate-200">{num(stats?.latest?.gas_ratio).toFixed(0)}%</span>
                    </div>
-                   <div className="flex items-center justify-between p-3 bg-slate-950/50 rounded-lg border border-slate-800/50">
-                      <div className="flex items-center gap-2 text-indigo-400 font-mono text-[11px]">
-                        <DollarSign size={14} /> <span>CUSTO POR KM:</span>
+                   <div className="flex items-center justify-between px-3 py-2.5 bg-slate-950/50 rounded-lg border border-slate-800/50">
+                      <div className="flex items-center gap-2 text-slate-300 text-[11px]">
+                        <DollarSign size={14} className="text-emerald-500" /> <span>CUSTO POR KM</span>
                       </div>
-                      <span className="text-sm font-bold text-slate-200">R$ {stats?.latest?.ckm?.toFixed(2)}</span>
+                      <span className="text-sm font-bold text-slate-200">R$ {num(stats?.latest?.ckm).toFixed(2)}</span>
                    </div>
                 </div>
               </div>
             </div>
 
-            <div className="z-10 bg-emerald-500/5 p-4 rounded-xl border border-emerald-500/20 flex gap-3 mt-4">
+            <div className="z-10 bg-emerald-500/5 p-3 rounded-xl border border-emerald-500/20 flex gap-3 mt-3">
                <Cpu className="text-emerald-500 shrink-0" size={18} />
                <div>
-                  <p className="text-[10px] text-emerald-500 font-black tracking-tighter uppercase mb-1">Gemini AI Engine Insight</p>
-                  <p className="text-[11px] text-slate-300 leading-relaxed italic">
-                    {insight || "Analisando padrões de combustão para gerar recomendações..."}
+                  <p className="text-[10px] text-emerald-500 font-semibold uppercase mb-1">
+                    {insightsSource === 'gemini' ? 'Insight Gemini' : 'Insight local (sem custo)'}
+                  </p>
+                  <p className="text-[12px] text-slate-300 leading-relaxed">
+                    {insights || "Analisando padrões de combustão para gerar recomendações..."}
                   </p>
                </div>
             </div>
           </div>
 
           {/* Painel de Inserção Flex */}
-          <div className="col-span-12 md:col-span-7 lg:col-span-5 bg-slate-900 border border-emerald-500/10 rounded-2xl p-6 shadow-2xl relative overflow-hidden">
+          <div className="col-span-12 md:col-span-7 lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-5 relative">
             <div className="absolute top-0 left-0 w-1 h-full bg-emerald-500/50"></div>
-            <span className="text-[10px] font-bold text-emerald-500 uppercase tracking-widest mb-6 flex items-center gap-2">
-              <PlusCircle size={14} /> Commit de Dados Telemetria
+            <span className="text-[10px] font-semibold text-emerald-500 uppercase tracking-widest mb-4 flex items-center gap-2">
+              <PlusCircle size={14} /> Novo Abastecimento
             </span>
             
-            <form onSubmit={handleSubmit} className="space-y-5">
+            <form onSubmit={handleSubmit} className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <Input label="Data Abastecimento" type="date" value={formData.date} onChange={(v: string) => setFormData({...formData, date: v})} />
                 <Input label="Odômetro (km)" placeholder="Ex: 10500" value={formData.odometer} onChange={(v: string) => setFormData({...formData, odometer: v})} />
               </div>
 
-              <div className="p-4 bg-slate-950/50 rounded-xl border border-slate-800 space-y-4">
+              <div className="p-3 bg-slate-950/50 rounded-xl border border-slate-800 space-y-3">
                 <div className="flex items-center gap-2 border-b border-slate-800 pb-2 mb-2">
                    <Fuel size={14} className="text-blue-400" />
-                   <span className="text-[9px] font-bold text-blue-400 uppercase tracking-wider">Módulo Gasolina</span>
+                   <span className="text-[10px] font-medium text-slate-300 uppercase tracking-wider">Gasolina</span>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <Input label="Volume (L)" placeholder="0.00" value={formData.gas_L} onChange={(v: string) => setFormData({...formData, gas_L: v})} />
@@ -238,10 +272,10 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="p-4 bg-slate-950/50 rounded-xl border border-slate-800 space-y-4">
+              <div className="p-3 bg-slate-950/50 rounded-xl border border-slate-800 space-y-3">
                 <div className="flex items-center gap-2 border-b border-slate-800 pb-2 mb-2">
                    <Fuel size={14} className="text-orange-400" />
-                   <span className="text-[9px] font-bold text-orange-400 uppercase tracking-wider">Módulo Etanol</span>
+                   <span className="text-[10px] font-medium text-slate-300 uppercase tracking-wider">Etanol</span>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <Input label="Volume (L)" placeholder="0.00" value={formData.eth_L} onChange={(v: string) => setFormData({...formData, eth_L: v})} />
@@ -251,56 +285,64 @@ export default function App() {
 
               <button 
                 disabled={submitting}
-                className="w-full py-4 bg-emerald-600 hover:bg-emerald-500 text-white font-mono text-[11px] font-black rounded-xl shadow-xl shadow-emerald-900/20 transition-all disabled:opacity-50 active:scale-[0.98] uppercase tracking-widest"
+                className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold rounded-xl transition-all disabled:opacity-50 active:scale-[0.98] uppercase tracking-widest"
               >
-                {submitting ? 'A PROCESSAR COMMIT...' : 'Registrar Abastecimento'}
+                {submitting ? 'Salvando...' : 'Registrar Abastecimento'}
               </button>
             </form>
           </div>
 
           {/* Médias Rápidas */}
-          <div className="col-span-12 md:col-span-5 lg:col-span-3 space-y-6">
-              <StatCard label="MÉDIA EFICIÊNCIA" value={`${stats?.averages?.efficiency?.toFixed(2) || '0.00'}`} unit="KM/L" color="text-blue-400" />
-              <StatCard label="MÉDIA CUSTO/KM" value={`R$ ${stats?.averages?.ckm?.toFixed(2) || '0.00'}`} unit="BRL" color="text-indigo-400" />
-              <StatCard label="RATIO MÉDIO MIX" value={`${stats?.averages?.gas_ratio_avg?.toFixed(0) || '0'}`} unit="% GAS" color="text-amber-400" />
+          <div className="col-span-12 md:col-span-5 lg:col-span-3 space-y-4">
+              <StatCard label="MÉDIA EFICIÊNCIA" value={`${num(stats?.averages?.efficiency).toFixed(2)}`} unit="KM/L" color="text-emerald-400" />
+              <StatCard label="MÉDIA CUSTO/KM" value={`R$ ${num(stats?.averages?.ckm).toFixed(2)}`} unit="BRL" color="text-emerald-400" />
+              <StatCard label="DESVIO ATUAL" value={`${num(stats?.latest?.deviation).toFixed(1)}`} unit="σ" color="text-emerald-400" />
+              <p className="text-[11px] leading-relaxed text-slate-400 border border-slate-800 rounded-xl p-3 bg-slate-900">
+                Desvio atual mostra o quanto o consumo do ultimo abastecimento se afastou da media historica. Quanto maior o valor em sigma (σ), mais fora do padrao.
+              </p>
           </div>
 
           {/* Tabela de Persistência */}
-          <div className="col-span-12 bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl">
+          <div className="col-span-12 bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
             <div className="bg-slate-800/30 p-4 flex justify-between items-center px-6">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-[0.3em] flex items-center gap-2">
-                <History size={14} /> LOG DE PERSISTÊNCIA (SQLITE3)
+              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-[0.2em] flex items-center gap-2">
+                <History size={14} /> HISTÓRICO DE ABASTECIMENTOS
               </span>
-              <div className="flex gap-2">
-                <div className="w-1.5 h-1.5 rounded-full bg-blue-500"></div>
-                <div className="w-1.5 h-1.5 rounded-full bg-emerald-500"></div>
-              </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead className="bg-slate-950/40 text-slate-500 text-[10px] uppercase font-mono">
                   <tr>
-                    <th className="p-5 border-b border-slate-800/50">Data</th>
-                    <th className="p-5 border-b border-slate-800/50 text-right">ODO (km)</th>
-                    <th className="p-5 border-b border-slate-800/50 text-center text-blue-400">Gasolina (L)</th>
-                    <th className="p-5 border-b border-slate-800/50 text-center text-orange-400">Etanol (L)</th>
-                    <th className="p-5 border-b border-slate-800/50 text-right">Custo Total</th>
+                    <th className="px-4 py-3 border-b border-slate-800/50">Data</th>
+                    <th className="px-4 py-3 border-b border-slate-800/50 text-right">ODO (km)</th>
+                    <th className="px-4 py-3 border-b border-slate-800/50 text-center text-blue-400">Gasolina (L)</th>
+                    <th className="px-4 py-3 border-b border-slate-800/50 text-center text-orange-400">Etanol (L)</th>
+                    <th className="px-4 py-3 border-b border-slate-800/50 text-right">Custo Total</th>
                   </tr>
                 </thead>
-                <tbody className="text-[11px] font-mono">
+                  <tbody className="text-[11px] font-mono">
                   {records.slice().reverse().map((r: any) => (
                     <tr key={r.id} className="border-b border-slate-800/30 hover:bg-slate-800/50 transition-colors group">
-                      <td className="p-5 text-slate-500 font-bold">
-                        {format(parseISO(r.date.includes(' ') ? r.date.replace(' ', 'T') : r.date), 'dd MMM yyyy', { locale: ptBR })}
+                    <td className="px-4 py-3 text-slate-500 font-bold">
+                      {fmtDate(String(r.date))}
+                        </td>
+                        <td className="px-4 py-3 text-right text-slate-200">{r.odometer.toLocaleString()}</td>
+                        <td className="px-4 py-3 text-center text-blue-300/70">{num(r.gasoline_liters).toFixed(1)}</td>
+                        <td className="px-4 py-3 text-center text-orange-300/70">{num(r.ethanol_liters).toFixed(1)}</td>
+                        <td className="px-4 py-3 text-right text-slate-400 font-bold">R$ {num(r.total_cost).toFixed(2)}</td>
+                        <td className="px-4 py-3 text-right">
+                          <button
+                            onClick={() => handleDelete(r.id)}
+                            className="text-[10px] text-rose-400 hover:text-rose-300 hover:underline font-bold uppercase tracking-wider"
+                            title="Excluir este registro"
+                          >
+                            Excluir
+                        </button>
                       </td>
-                      <td className="p-5 text-right text-slate-200">{r.odometer.toLocaleString()}</td>
-                      <td className="p-5 text-center text-blue-300/70">{r.gasoline_liters?.toFixed(1) || '0.0'}</td>
-                      <td className="p-5 text-center text-orange-300/70">{r.ethanol_liters?.toFixed(1) || '0.0'}</td>
-                      <td className="p-5 text-right text-slate-400 font-bold">R$ {r.total_cost?.toFixed(2)}</td>
                     </tr>
-                  ))}
+                  ))}  
                   {records.length === 0 && (
-                    <tr><td colSpan={5} className="p-10 text-center text-slate-600 italic uppercase tracking-widest text-[10px]">Nenhum registro encontrado no cluster SQLite local.</td></tr>
+                    <tr><td colSpan={6} className="p-8 text-center text-slate-600 italic uppercase tracking-widest text-[10px]">Nenhum registro encontrado no SQLite local.</td></tr>
                   )}
                 </tbody>
               </table>
@@ -309,16 +351,8 @@ export default function App() {
 
         </div>
 
-        {/* Rodapé de Status */}
-        <footer className="py-6 flex items-center justify-between text-[9px] font-mono text-slate-600 border-t border-slate-900">
-           <div className="flex gap-6 uppercase">
-              <span>[KERNEL_ID: FLEX_{Math.random().toString(36).slice(2, 6).toUpperCase()}]</span>
-              <span className="flex items-center gap-1"><span className="w-1 h-1 rounded-full bg-emerald-500"></span> ENGINE_STABLE</span>
-           </div>
-           <div className="flex gap-4 opacity-50">
-              <span>PYTHON_PANDAS: READY</span>
-              <span>NODE_VITE: LINKED</span>
-           </div>
+        <footer className="py-4 text-[11px] text-slate-500 border-t border-slate-900">
+          Atualizacao automatica a cada 5 minutos.
         </footer>
 
       </div>
@@ -328,11 +362,11 @@ export default function App() {
 
 function StatCard({ label, value, unit, color }: { label: string, value: string, unit: string, color: string }) {
   return (
-    <div className="bg-slate-900/80 border border-slate-800 p-5 rounded-2xl shadow-lg">
-      <p className="text-[9px] font-black text-slate-500 tracking-widest mb-2 uppercase">{label}</p>
+    <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl">
+      <p className="text-[10px] font-medium text-slate-400 tracking-widest mb-2 uppercase">{label}</p>
       <div className="flex items-baseline gap-2">
-        <p className={cn("text-3xl font-black italic tracking-tighter", color)}>{value}</p>
-        <span className="text-[10px] text-slate-600 font-bold">{unit}</span>
+        <p className={cn("text-3xl font-semibold tracking-tight", color)}>{value}</p>
+        <span className="text-[10px] text-slate-500 font-medium">{unit}</span>
       </div>
     </div>
   );
@@ -340,12 +374,12 @@ function StatCard({ label, value, unit, color }: { label: string, value: string,
 
 function Input({ label, value, onChange, type = "number", placeholder = "" }: any) {
   return (
-    <div className="space-y-1.5 flex-grow">
-      <label className="text-[9px] font-black text-slate-500 uppercase ml-1 tracking-tighter">{label}</label>
+    <div className="space-y-1.5 grow">
+      <label className="text-[10px] font-medium text-slate-400 uppercase ml-1 tracking-tight">{label}</label>
       <input 
         type={type} required={type !== "date"}
         placeholder={placeholder}
-        className="w-full p-3 bg-slate-950 border border-slate-800 rounded-xl text-emerald-400 font-mono text-xs focus:border-emerald-500/50 outline-none transition-all placeholder:text-slate-800"
+        className="w-full p-3 bg-slate-950 border border-slate-800 rounded-xl text-emerald-400 font-mono text-xs focus:border-emerald-500/50 outline-none transition-all placeholder:text-slate-700"
         value={value}
         onChange={(e) => onChange(e.target.value)}
       />
