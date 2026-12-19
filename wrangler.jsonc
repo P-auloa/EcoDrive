@@ -12,7 +12,7 @@
       "binding": "DB",
       "database_name": "ecodrive-db",
       // Replace with the database ID from `wrangler d1 list`.
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID"
+      "database_id": "6dde4e20-dd4c-444d-b558-65daf4c6aed4"
     }
   ]
 }

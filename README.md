@@ -1,14 +1,15 @@
 # EcoDrive Flex
 
-Sistema de monitoramento de consumo para veiculos flex (gasolina e etanol), com frontend React, modo local Node.js/Python/SQLite e deploy de producao Cloudflare Pages/Functions/D1.
+Sistema de monitoramento de consumo para veiculos flex (gasolina e etanol), com frontend React, modo local Node.js/Python/SQLite e deploy em Cloudflare Workers com Static Assets e D1.
 
 - Frontend: React + Vite
 - Backend local: Node.js + Express (`server.ts`)
-- Backend de producao: Cloudflare Pages Functions (`functions/api/`)
+- Backend de producao: Cloudflare Worker (`worker/index.ts`)
+- Assets de producao: Cloudflare Workers Static Assets (`dist/`)
 - Banco local: SQLite (`data/fuel_monitor.db`)
 - Banco de producao: Cloudflare D1 (`schema.sql`)
 - Analise local: Python (`processor_engine.py`)
-- Analise de producao: TypeScript (`functions/lib/processor.ts`)
+- Analise de producao: TypeScript (`worker/processor.ts`)
 - IA opcional: Google Gemini no backend
 
 ## Estrutura principal
@@ -16,8 +17,11 @@ Sistema de monitoramento de consumo para veiculos flex (gasolina e etanol), com 
 ```text
 EcoDrive/
 ├── src/                  # Frontend React
+├── worker/               # Worker, rotas API e processador TypeScript
 ├── data/                 # Banco SQLite local
 ├── server.ts             # API Node.js
+├── schema.sql            # Schema para Cloudflare D1
+├── wrangler.jsonc        # Configuracao do Worker, assets e binding D1
 ├── run_app.py            # Launcher recomendado (abre navegador)
 ├── main.py               # CLI Python opcional
 ├── database.py           # Acesso SQLite em Python
@@ -108,40 +112,47 @@ Exemplo de payload (`POST /api/abastecimento`):
 }
 ```
 
-## Deploy em Cloudflare Pages + D1
+## Deploy em Cloudflare Workers + Static Assets + D1
 
-1. Crie um banco D1 e aplique `schema.sql` (pelo console D1 ou com Wrangler):
+1. Crie o banco D1:
 
    ```bash
-   npx wrangler d1 execute NOME_DO_BANCO --remote --file=schema.sql
+   npx wrangler d1 create ecodrive-db
    ```
 
-2. Crie/conecte o projeto Pages ao repositorio e configure:
-   - Build command: `npm run build`
-   - Build output directory: `dist`
-   - Functions directory: `functions/` (detectado pelo Pages).
-3. Em Pages > Settings > Functions > D1 database bindings, adicione o binding
-   `DB` apontando para o banco criado. Salve e faça novo deploy após configurar
-   o binding.
-4. Configure `GEMINI_API_KEY` como secret opcional em Pages > Settings >
-   Variables and Secrets. Sem chave ou se o Gemini falhar, os insights locais
-   são usados. A chave nunca deve ser configurada no frontend.
-5. `ADMIN_TOKEN` também é opcional e protege POST/DELETE por
-   `Authorization: Bearer <token>`. O frontend atual não tem fluxo para solicitar
-   esse token; ao defini-lo, os cadastros e exclusões pela interface serão
-   recusados até existir um fluxo de autenticação seguro. Não coloque esse
-   segredo no bundle ou em variáveis Vite públicas.
+   Copie o `database_id` retornado e substitua
+   `REPLACE_WITH_D1_DATABASE_ID` em `wrangler.jsonc`. O binding `DB` e o nome
+   `ecodrive-db` ja estao configurados nesse arquivo.
 
-As Pages Functions usam apenas o binding `env.DB` e variáveis de ambiente do
-contexto Cloudflare. `server.ts`, `database.py`, `inputs.py` e `main.py`
-continuam disponíveis para execução local; o deploy Pages não inicia o servidor
-Express nem o processador Python.
+2. Aplique o schema ao banco remoto:
+
+   ```bash
+   npx wrangler d1 execute ecodrive-db --remote --file=schema.sql
+   ```
+
+3. Gere os assets e publique Worker mais frontend:
+
+   ```bash
+   npm run build
+   npx wrangler deploy
+   ```
+
+   O Wrangler usa `worker/index.ts` como entry point e publica a pasta `dist/`
+   conforme `wrangler.jsonc`. Rotas `/api/*` sao atendidas pelo Worker; os
+   demais caminhos sao servidos pelos Static Assets, com fallback SPA.
+
+4. 
+O deploy Worker usa os bindings `env.DB`, `env.ASSETS` e secrets do ambiente
+Cloudflare. `server.ts`, `database.py`, `inputs.py` e `main.py` continuam
+disponiveis para execucao local; o deploy nao inicia Express nem o processador
+Python.
 
 ## Troubleshooting rapido
 
-- **Erro 500**: veja o terminal do Node e confirme que `data/fuel_monitor.db` existe.
-- **Dados nao aparecem**: verifique se Python e Node apontam para o mesmo banco.
-- **Gemini falha**: confirme `GEMINI_API_KEY` e uso de `ai.models.generateContent(...)`.
+- **Erro 500 local**: veja o terminal do Node e confirme que `data/fuel_monitor.db` existe.
+- **Dados nao aparecem localmente**: verifique se Python e Node apontam para o mesmo banco.
+- **Dados nao aparecem no Worker**: confira o binding `DB`, o `database_id` em `wrangler.jsonc` e se `schema.sql` foi aplicado ao banco remoto.
+- **Gemini falha**: confira o secret `GEMINI_API_KEY`; os insights locais sao usados como fallback.
 - **Frontend travado**: reinicie com `npm run dev -- --force`.
 
 ## Comandos uteis
@@ -158,7 +169,7 @@ python main.py
 
 ## 👨‍💻 Autor e Contribuição
 
-**Desenvolvedor:** Paulo
+**Desenvolvedor:** Paulo Andrade
 **Localização:** Santarém
 **Stack:** Python + Node.js + React + SQLite
 
