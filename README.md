@@ -141,8 +141,7 @@ Exemplo de payload (`POST /api/abastecimento`):
    conforme `wrangler.jsonc`. Rotas `/api/*` sao atendidas pelo Worker; os
    demais caminhos sao servidos pelos Static Assets, com fallback SPA.
 
-4. 
-O deploy Worker usa os bindings `env.DB`, `env.ASSETS` e secrets do ambiente
+O deploy Worker usa os bindings `env.DB`, `env.ASSETS` e variáveis do ambiente
 Cloudflare. `server.ts`, `database.py`, `inputs.py` e `main.py` continuam
 disponiveis para execucao local; o deploy nao inicia Express nem o processador
 Python.

@@ -99,31 +99,59 @@ export default function App() {
     e.preventDefault();
     setSubmitting(true);
     try {
+      const odometer = parseFloat(formData.odometer);
+      const gasLiters = parseFloat(formData.gas_L || '0');
+      const gasPrice = parseFloat(formData.p_gas || '0');
+      const ethanolLiters = parseFloat(formData.eth_L || '0');
+      const ethanolPrice = parseFloat(formData.p_eth || '0');
+
+      if (!Number.isFinite(odometer) || odometer < 0) {
+        alert('Informe uma quilometragem válida.');
+        return;
+      }
+
+      if (
+        ![gasLiters, gasPrice, ethanolLiters, ethanolPrice].every(
+          (value) => Number.isFinite(value) && value >= 0,
+        )
+      ) {
+        alert('Informe litros e preços válidos.');
+        return;
+      }
+
+      if (gasLiters + ethanolLiters <= 0) {
+        alert('Informe pelo menos um combustível com volume maior que zero.');
+        return;
+      }
+
       const res = await fetch(getApiUrl('/api/abastecimento'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           date: formData.date,
-          odometer: parseFloat(formData.odometer),
-          gas_L: parseFloat(formData.gas_L || '0'),
-          p_gas: parseFloat(formData.p_gas || '0'),
-          eth_L: parseFloat(formData.eth_L || '0'),
-          p_eth: parseFloat(formData.p_eth || '0')
+          odometer,
+          gas_L: gasLiters,
+          p_gas: gasPrice,
+          eth_L: ethanolLiters,
+          p_eth: ethanolPrice
         })
       });
       const result = await res.json();
-      if (result.error) {
-        // Usar uma mensagem visual em vez de alert seria ideal, mas mantemos a lógica por agora
-        console.warn(result.error);
-        fetchData(); // Atualiza para mostrar dados mesmo se houver erro de validação
-      } else {
-        // Reset mantendo a data de hoje para o próximo registro
-        setFormData({ 
-          date: new Date().toISOString().split('T')[0],
-          odometer: '', gas_L: '', p_gas: '', eth_L: '', p_eth: '' 
-        });
-        fetchData();
+      if (!res.ok) {
+        const message = typeof result.error === 'string'
+          ? result.error
+          : `Falha ao registrar abastecimento (HTTP ${res.status}).`;
+        alert(message);
+        console.warn('[handleSubmit]', message);
+        return;
       }
+
+      // Reset mantendo a data de hoje para o próximo registro
+      setFormData({
+        date: new Date().toISOString().split('T')[0],
+        odometer: '', gas_L: '', p_gas: '', eth_L: '', p_eth: ''
+      });
+      fetchData();
     } catch (e) {
       console.error("Falha na ligação com o motor de dados:", e);
     } finally {

@@ -6,7 +6,6 @@ export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
   GEMINI_API_KEY?: string;
-  ADMIN_TOKEN?: string;
 }
 
 export interface D1Result<T = unknown> {

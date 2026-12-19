@@ -17,18 +17,6 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function authorizeWrite(request: Request, env: Env): Response | null {
-  if (env.ADMIN_TOKEN === undefined) {
-    return null;
-  }
-
-  if (request.headers.get('Authorization') !== `Bearer ${env.ADMIN_TOKEN}`) {
-    return jsonResponse({ error: 'Não autorizado.' }, 401);
-  }
-
-  return null;
-}
-
 function buildLocalInsight(latest: Record<string, unknown>): string {
   const eff = Number(latest.efficiency) || 0;
   const gasRatio = Number(latest.gas_ratio) || 0;
@@ -156,9 +144,6 @@ function nonNegativeNumber(value: unknown, defaultValue = 0): number | null {
 }
 
 async function createAbastecimento(request: Request, env: Env): Promise<Response> {
-  const unauthorized = authorizeWrite(request, env);
-  if (unauthorized) return unauthorized;
-
   let input: AbastecimentoInput;
   try {
     const body: unknown = await request.json();
@@ -187,6 +172,12 @@ async function createAbastecimento(request: Request, env: Env): Promise<Response
   ) {
     return jsonResponse({
       error: 'Odômetro, litros e preços devem ser números finitos e não negativos.',
+    }, 400);
+  }
+
+  if (gasLiters + ethanolLiters <= 0) {
+    return jsonResponse({
+      error: 'Informe pelo menos um combustível com volume maior que zero.',
     }, 400);
   }
 
@@ -225,9 +216,6 @@ async function deleteAbastecimento(
   env: Env,
   rawId: string | undefined,
 ): Promise<Response> {
-  const unauthorized = authorizeWrite(request, env);
-  if (unauthorized) return unauthorized;
-
   if (rawId === undefined || !/^[1-9]\d*$/.test(rawId)) {
     return jsonResponse({ success: false, message: 'ID inválido.' }, 400);
   }
