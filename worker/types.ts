@@ -1,5 +1,10 @@
+export interface Fetcher {
+  fetch(request: Request): Promise<Response>;
+}
+
 export interface Env {
   DB: D1Database;
+  ASSETS: Fetcher;
   GEMINI_API_KEY?: string;
   ADMIN_TOKEN?: string;
 }
@@ -21,16 +26,6 @@ export interface D1PreparedStatement {
 export interface D1Database {
   prepare(query: string): D1PreparedStatement;
 }
-
-export type PagesFunction<
-  Environment = Env,
-  Parameters extends Record<string, string | string[]> = Record<string, string | string[]>,
-> =
-  (context: {
-    request: Request;
-    env: Environment;
-    params: Parameters;
-  }) => Response | Promise<Response>;
 
 export interface FuelRecord {
   id: number;

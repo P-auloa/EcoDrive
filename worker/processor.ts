@@ -1,4 +1,4 @@
-import type { FuelRecord } from '../types';
+import type { FuelRecord } from './types';
 
 type NullableNumber = number | null;
 

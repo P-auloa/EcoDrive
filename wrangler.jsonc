@@ -1,0 +1,18 @@
+{
+  "name": "ecodrive",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-19",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ecodrive-db",
+      // Replace with the database ID from `wrangler d1 list`.
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID"
+    }
+  ]
+}
