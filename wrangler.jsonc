@@ -15,9 +15,6 @@
       "persist": true
     }
   },
-  "vars": {
-    "ADMIN_TOKEN": "123asd"
-  },
   "d1_databases": [
     {
       "binding": "DB",
